@@ -817,7 +817,7 @@ static void check_variables(void)
 
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
        !string_is_empty(var.value) &&
-       string_is_equal(var.value, "enabled"))
+       string_is_equal(var.value, "quadratic"))
       input_analog_quadratic = true;
 
    /* Analog Joystick Deadzone */
