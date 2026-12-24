@@ -244,6 +244,10 @@ static void init_vol_only(void)
 	POKEYSND_sampbuf_last = cpu_clock;
 	POKEYSND_sampbuf_lastval = 0;
 	POKEYSND_samp_consol_val = 0;
+	POKEYSND_sampout = 0;
+#ifdef INTERPOLATE_SOUND
+	last_val = 0;
+#endif
 #ifdef STEREO_SOUND
 	sampbuf_rptr2 = sampbuf_ptr2;
 	sampbuf_last2 = cpu_clock;

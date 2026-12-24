@@ -115,12 +115,9 @@ static int16_t input_state(unsigned port, unsigned device,
    return 0;
 }
 
-static void run_test(void)
+static int start_core(void)
 {
    struct retro_game_info game;
-   uint8_t *start, *frame, *again;
-   size_t size, count, i;
-   int varied = 0;
 
    memset(&game, 0, sizeof(game));
    game.path = "test.a52";
@@ -135,12 +132,47 @@ static void run_test(void)
    retro_set_input_state(input_state);
    retro_init();
    capture = NULL;
-   if (!retro_load_game(&game))
+   if (retro_load_game(&game))
+      return 1;
+   check(0, "content loads");
+   retro_deinit();
+   return 0;
+}
+
+/* The same content must run the same whatever ran before it */
+static void run_restart_test(void)
+{
+   uint8_t *state[2];
+   size_t size = 0;
+   int i, j;
+
+   for (i = 0; i < 2; i++)
    {
-      check(0, "content loads");
+      if (!start_core())
+         return;
+      size     = retro_serialize_size();
+      state[i] = (uint8_t*)calloc(1, size);
+      if (!state[i])
+         exit(1);
+      for (j = 0; j < 9; j++)
+         retro_run();
+      retro_serialize(state[i], size);
+      retro_unload_game();
       retro_deinit();
-      return;
    }
+   check(!memcmp(state[0], state[1], size), "a second start runs the same");
+   free(state[0]);
+   free(state[1]);
+}
+
+static void run_test(void)
+{
+   uint8_t *start, *frame, *again;
+   size_t size, count, i;
+   int varied = 0;
+
+   if (!start_core())
+      return;
 
    size  = retro_serialize_size();
    start = (uint8_t*)calloc(1, size);
@@ -217,6 +249,7 @@ int main(void)
    {
       engine   = toggle[i & 1];
       low_pass = toggle[i >> 1];
+      run_restart_test();
       run_test();
    }
 

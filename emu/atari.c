@@ -257,6 +257,11 @@ int Atari800_OpenFile(const uint8_t *data, size_t size)
 
 void Atari800_Initialise(void)
 {
+	/* The clock comes first, the sound engines sample it */
+	screenline_cpu_clock = 0;
+	xpos = 0;
+	regA = regX = regY = 0;
+
 	Device_Initialise();
 	RTIME8_Initialise();
 	SIO_Initialise ();

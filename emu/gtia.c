@@ -531,7 +531,7 @@ void GTIA_PutByte(UWORD addr, UBYTE byte)
 		COLOUR_TO_WORD(cword,byte);
 		cl_lookup[C_BAK] = cword;
 		if (cword != (UWORD) (lookup_gtia9[0]) ) {
-			lookup_gtia9[0] = cword + (cword << 16);
+			lookup_gtia9[0] = cword + ((ULONG) cword << 16);
 			if (PRIOR & 0x40)
 				setup_gtia9_11();
 		}

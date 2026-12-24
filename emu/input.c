@@ -72,6 +72,13 @@ int mouse_joy_inertia = 10;
 #define MOUSE_SHIFT 4
 #endif
 
+/* What the previous frame's input was */
+int last_key_code = AKEY_NONE;
+UBYTE last_key_break = 0;
+UBYTE last_stick[4] = {STICK_CENTRE, STICK_CENTRE, STICK_CENTRE, STICK_CENTRE};
+/* Keypad scan phase */
+UBYTE bit5_5200 = 0;
+
 static UBYTE STICK[4];
 static UBYTE TRIG_input[4] = {0};
 
@@ -82,14 +89,15 @@ void INPUT_Initialise(void) {
 		PCPOT_input[i << 1]       = JOY_5200_CENTER;
 		PCPOT_input[(i << 1) + 1] = JOY_5200_CENTER;
 		TRIG_input[i]             = 1;
+		last_stick[i]             = STICK_CENTRE;
 	}
+	last_key_code  = AKEY_NONE;
+	last_key_break = 0;
+	bit5_5200      = 0;
 }
 
 void INPUT_Frame(void) {
 	int i;
-	static int last_key_code = AKEY_NONE;
-	static int last_key_break = 0;
-	static UBYTE last_stick[4] = {STICK_CENTRE, STICK_CENTRE, STICK_CENTRE, STICK_CENTRE};
 	/* handle keyboard */
 
 	/* In Atari 5200 joystick there's a second fire button, which acts
@@ -140,7 +148,6 @@ void INPUT_Frame(void) {
 	 * but this code only does one every frame.
 	 * Bit 5 is different for each keypress because it is one
 	 * of the missing lines. */
-	static int bit5_5200 = 0;
 	if (bit5_5200)
 		key_code &= ~0x20;
 

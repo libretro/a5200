@@ -1650,6 +1650,8 @@ void retro_init(void)
    input_osk_toggle_lock   = false;
    input_osk_cursor_latch  = 0;
    a5200_low_pass_prev     = 0;
+   mouse_abs_x             = 0;
+   mouse_abs_y             = 0;
    a5200_use_official_bios = true;
 
    initialise_palette();

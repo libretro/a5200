@@ -768,6 +768,19 @@ static void setup_art_colours(void)
 /* Initialization ---------------------------------------------------------- */
 
 void ANTIC_Initialise(void) {
+	/* Power-on state: nothing carries over from earlier content */
+	xpos_limit = 0;
+	ypos = 0;
+	wsync_halt = FALSE;
+	HSCROL = VSCROL = 0;
+	ANTIC_PutByte(_CHACTL, 0);
+	ANTIC_PutByte(_PMBASE, 0);
+	ANTIC_PutByte(_CHBASE, 0);
+	PENH = PENV = 0;
+	dlist = screenaddr = 0;
+	IR = anticmode = dctr = lastline = need_dl = vscrol_off = 0;
+	memset(ANTIC_memory, 0, sizeof(ANTIC_memory));
+
 	ANTIC_UpdateArtifacting();
 
 	playfield_lookup[0x00] = L_BAK;
@@ -846,7 +859,7 @@ static void do_border_gtia10(void)
 	int kk;
 	UWORD *ptr = &scrn_ptr[LBORDER_START];
 	const UBYTE *pm_scanline_ptr = &pm_scanline[LBORDER_START];
-	ULONG background = cl_lookup[C_PM0] | (cl_lookup[C_PM0] << 16);
+	ULONG background = cl_lookup[C_PM0] | ((ULONG) cl_lookup[C_PM0] << 16);
 	/* left border */
 	for (kk = left_border_chars; kk; kk--)
 		DO_GTIA10_BORDER
@@ -903,7 +916,7 @@ static void draw_antic_0_gtia10(void)
 	UWORD *ptr = scrn_ptr + LBORDER_START;
 	if (pm_dirty) {
 		const UBYTE *pm_scanline_ptr = &pm_scanline[LBORDER_START];
-		ULONG background = cl_lookup[C_PM0] | (cl_lookup[C_PM0] << 16);
+		ULONG background = cl_lookup[C_PM0] | ((ULONG) cl_lookup[C_PM0] << 16);
 		do
 			DO_GTIA10_BORDER
 		while (pm_scanline_ptr < &pm_scanline[RBORDER_END]);
@@ -1278,14 +1291,14 @@ static void draw_antic_2_gtia10(int nchars, const UBYTE *ANTIC_memptr, UWORD *pt
 
 //ALEK 
 //#ifdef WORDS_UNALIGNED_OK
-	lookup_gtia10[0] = cl_lookup[C_PM0] | (cl_lookup[C_PM0] << 16);
-	lookup_gtia10[1] = cl_lookup[C_PM1] | (cl_lookup[C_PM1] << 16);
-	lookup_gtia10[2] = cl_lookup[C_PM2] | (cl_lookup[C_PM2] << 16);
-	lookup_gtia10[3] = cl_lookup[C_PM3] | (cl_lookup[C_PM3] << 16);
-	lookup_gtia10[12] = lookup_gtia10[4] = cl_lookup[C_PF0] | (cl_lookup[C_PF0] << 16);
-	lookup_gtia10[13] = lookup_gtia10[5] = cl_lookup[C_PF1] | (cl_lookup[C_PF1] << 16);
-	lookup_gtia10[14] = lookup_gtia10[6] = cl_lookup[C_PF2] | (cl_lookup[C_PF2] << 16);
-	lookup_gtia10[15] = lookup_gtia10[7] = cl_lookup[C_PF3] | (cl_lookup[C_PF3] << 16);
+	lookup_gtia10[0] = cl_lookup[C_PM0] | ((ULONG) cl_lookup[C_PM0] << 16);
+	lookup_gtia10[1] = cl_lookup[C_PM1] | ((ULONG) cl_lookup[C_PM1] << 16);
+	lookup_gtia10[2] = cl_lookup[C_PM2] | ((ULONG) cl_lookup[C_PM2] << 16);
+	lookup_gtia10[3] = cl_lookup[C_PM3] | ((ULONG) cl_lookup[C_PM3] << 16);
+	lookup_gtia10[12] = lookup_gtia10[4] = cl_lookup[C_PF0] | ((ULONG) cl_lookup[C_PF0] << 16);
+	lookup_gtia10[13] = lookup_gtia10[5] = cl_lookup[C_PF1] | ((ULONG) cl_lookup[C_PF1] << 16);
+	lookup_gtia10[14] = lookup_gtia10[6] = cl_lookup[C_PF2] | ((ULONG) cl_lookup[C_PF2] << 16);
+	lookup_gtia10[15] = lookup_gtia10[7] = cl_lookup[C_PF3] | ((ULONG) cl_lookup[C_PF3] << 16);
 	lookup_gtia10[8] = lookup_gtia10[9] = lookup_gtia10[10] = lookup_gtia10[11] = lookup_gtia9[0];
 //ALEK 
 	ptr++;
@@ -1928,14 +1941,14 @@ static void draw_antic_f_gtia10(int nchars, const UBYTE *ANTIC_memptr, UWORD *pt
 		draw_an_gtia10(t_pm_scanline_ptr);
 		return;
 	}
-	lookup_gtia10[0] = cl_lookup[C_PM0] | (cl_lookup[C_PM0] << 16);
-	lookup_gtia10[1] = cl_lookup[C_PM1] | (cl_lookup[C_PM1] << 16);
-	lookup_gtia10[2] = cl_lookup[C_PM2] | (cl_lookup[C_PM2] << 16);
-	lookup_gtia10[3] = cl_lookup[C_PM3] | (cl_lookup[C_PM3] << 16);
-	lookup_gtia10[12] = lookup_gtia10[4] = cl_lookup[C_PF0] | (cl_lookup[C_PF0] << 16);
-	lookup_gtia10[13] = lookup_gtia10[5] = cl_lookup[C_PF1] | (cl_lookup[C_PF1] << 16);
-	lookup_gtia10[14] = lookup_gtia10[6] = cl_lookup[C_PF2] | (cl_lookup[C_PF2] << 16);
-	lookup_gtia10[15] = lookup_gtia10[7] = cl_lookup[C_PF3] | (cl_lookup[C_PF3] << 16);
+	lookup_gtia10[0] = cl_lookup[C_PM0] | ((ULONG) cl_lookup[C_PM0] << 16);
+	lookup_gtia10[1] = cl_lookup[C_PM1] | ((ULONG) cl_lookup[C_PM1] << 16);
+	lookup_gtia10[2] = cl_lookup[C_PM2] | ((ULONG) cl_lookup[C_PM2] << 16);
+	lookup_gtia10[3] = cl_lookup[C_PM3] | ((ULONG) cl_lookup[C_PM3] << 16);
+	lookup_gtia10[12] = lookup_gtia10[4] = cl_lookup[C_PF0] | ((ULONG) cl_lookup[C_PF0] << 16);
+	lookup_gtia10[13] = lookup_gtia10[5] = cl_lookup[C_PF1] | ((ULONG) cl_lookup[C_PF1] << 16);
+	lookup_gtia10[14] = lookup_gtia10[6] = cl_lookup[C_PF2] | ((ULONG) cl_lookup[C_PF2] << 16);
+	lookup_gtia10[15] = lookup_gtia10[7] = cl_lookup[C_PF3] | ((ULONG) cl_lookup[C_PF3] << 16);
 	lookup_gtia10[8] = lookup_gtia10[9] = lookup_gtia10[10] = lookup_gtia10[11] = lookup_gtia9[0];
 //ALEK 
 	ptr++;
