@@ -79,7 +79,7 @@ int consol_index = 0;
 UBYTE consol_table[3];
 UBYTE consol_mask;
 UBYTE TRIG[4];
-static UBYTE TRIG_latch[4];
+UBYTE TRIG_latch[4];
 
 void set_prior(UBYTE byte);			/* in antic.c */
 

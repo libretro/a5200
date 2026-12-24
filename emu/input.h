@@ -1,6 +1,8 @@
 #ifndef _A5200_INPUT_H_
 #define _A5200_INPUT_H_
 
+#include "atari.h"
+
 /* key_code values */
 #define AKEY_NONE -1
 
@@ -284,6 +286,12 @@ extern int mouse_pen_ofs_h;		/* light pen/gun horizontal offset (for calibration
 extern int mouse_pen_ofs_v;		/* light pen/gun vertical offset (for calibration) */
 extern int mouse_joy_inertia;	/* how long the mouse pointer can move (time in Atari frames)
 								   after a fast motion of mouse */
+
+/* Keypad, 2nd fire button and stick as of the previous frame */
+extern int last_key_code;
+extern UBYTE last_key_break;
+extern UBYTE last_stick[4];
+extern UBYTE bit5_5200;
 
 /* Functions ----------------------------------------------------------- */
 

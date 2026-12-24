@@ -30,6 +30,9 @@
 #include "atari.h"
 #include "util.h"
 #include "pokeysnd.h"
+#include "input.h"
+#include "gtia.h"
+#include "antic.h"
 
 #ifndef PATH_MAX_LENGTH
 #if defined(_XBOX1) || defined(_3DS) || defined(PSP) || defined(PS2) || defined(GEKKO)|| defined(WIIU) || defined(ORBIS) || defined(__PSL1GHT__) || defined(__PS3__)
@@ -41,13 +44,18 @@
 
 #define SAVE_VERSION_NUMBER 4
 
-/* The sound section follows the version 4 data. It is optional
- * when reading, and older versions of the core ignore it. It is
- * padded to a fixed size so equal states are equal bytes */
-#define SOUND_STATE_TAG  "SND1"
-#define SOUND_STATE_SIZE 16640
+/* A second section follows the version 4 data. It is optional
+ * when reading, and older versions of the core ignore it. It
+ * holds the sound engine and, at its end, the input latches.
+ * The space between is zero so equal states are equal bytes */
+#define EXTRA_STATE_TAG   "SND2"
+#define SOUND_STATE_TAG   "SND1" /* no latches */
+#define EXTRA_STATE_SIZE  16640
+#define LATCH_STATE_SIZE  32
 
 extern int32_t a5200_low_pass_prev;
+extern unsigned a5200_shift_ctrl;
+extern UBYTE TRIG_latch[4];
 
 void AnticStateSave(void);
 void MainStateSave(void);
@@ -300,34 +308,79 @@ void ReadFNAME(char *filename, size_t size)
    filename[namelen] = 0;
 }
 
-static void SoundStateSave(uint8_t *data, size_t size)
+static void LatchStateSave(void)
+{
+   UBYTE latch[24];
+
+   memset(latch, 0, sizeof(latch));
+   latch[0]  = pot_scanline;
+   latch[1]  = SKSTAT;
+   latch[2]  = wsync_halt;
+   latch[3]  = (UBYTE)consol_index;
+   memcpy(latch + 4, consol_table, 3);
+   memcpy(latch + 7, TRIG_latch, 4);
+   memcpy(latch + 11, last_stick, 4);
+   latch[15] = last_key_break;
+   latch[16] = bit5_5200;
+   latch[17] = (UBYTE)a5200_shift_ctrl;
+   SaveUBYTE(latch, sizeof(latch));
+   SaveINT(&last_key_code, 1);
+}
+
+static void LatchStateRead(void)
+{
+   UBYTE latch[24];
+
+   if (memstream_read(state_stream, latch, sizeof(latch)) != sizeof(latch))
+   {
+      state_stream_error = true;
+      return;
+   }
+   pot_scanline     = latch[0];
+   SKSTAT           = latch[1];
+   wsync_halt       = latch[2];
+   consol_index     = latch[3] % 3;
+   memcpy(consol_table, latch + 4, 3);
+   memcpy(TRIG_latch, latch + 7, 4);
+   memcpy(last_stick, latch + 11, 4);
+   last_key_break   = latch[15];
+   bit5_5200        = latch[16];
+   a5200_shift_ctrl = latch[17];
+   ReadINT(&last_key_code, 1);
+}
+
+static void ExtraStateSave(uint8_t *data, size_t size)
 {
    int low_pass = a5200_low_pass_prev;
    size_t start = (size_t)memstream_pos(state_stream);
-   size_t end   = start + SOUND_STATE_SIZE;
+   size_t end   = start + EXTRA_STATE_SIZE;
+   size_t tail  = end - LATCH_STATE_SIZE;
    size_t pos;
 
    /* No room for it: the state is still a valid one */
    if (state_stream_error || end > size)
       return;
 
-   SaveUBYTE((const UBYTE*)SOUND_STATE_TAG, 4);
+   SaveUBYTE((const UBYTE*)EXTRA_STATE_TAG, 4);
    SaveINT(&low_pass, 1);
    POKEYSND_StateSave();
 
    pos = (size_t)memstream_pos(state_stream);
-   if (pos < end)
-      memset(data + pos, 0, end - pos);
+   memset(data + pos, 0, end - pos);
+   memstream_seek(state_stream, tail, SEEK_SET);
+   LatchStateSave();
 }
 
-static void SoundStateRead(void)
+static void ExtraStateRead(void)
 {
    char tag[4];
-   int low_pass = 0;
+   int low_pass  = 0;
+   int64_t start = (int64_t)memstream_pos(state_stream);
 
    if (state_stream_error ||
        memstream_read(state_stream, tag, 4) != 4 ||
-       memcmp(tag, SOUND_STATE_TAG, 4) != 0)
+       (memcmp(tag, EXTRA_STATE_TAG, 4) != 0 &&
+        memcmp(tag, SOUND_STATE_TAG, 4) != 0))
       return;
 
    ReadINT(&low_pass, 1);
@@ -337,6 +390,11 @@ static void SoundStateRead(void)
       low_pass = 0x7FFF;
    a5200_low_pass_prev = low_pass;
    POKEYSND_StateRead();
+
+   if (memcmp(tag, EXTRA_STATE_TAG, 4) == 0 &&
+       memstream_seek(state_stream, start + EXTRA_STATE_SIZE -
+             LATCH_STATE_SIZE, SEEK_SET) == 0)
+      LatchStateRead();
 }
 
 int SaveAtariState(uint8_t *data, size_t size, UBYTE SaveVerbose)
@@ -374,7 +432,7 @@ int SaveAtariState(uint8_t *data, size_t size, UBYTE SaveVerbose)
    GTIAStateSave();
    PIAStateSave();
    POKEYStateSave();
-   SoundStateSave(data, size);
+   ExtraStateSave(data, size);
 
    /* Close memory stream */
    memstream_close(state_stream);
@@ -440,7 +498,7 @@ int ReadAtariState(const uint8_t *data, size_t size)
    GTIAStateRead();
    PIAStateRead();
    POKEYStateRead();
-   SoundStateRead();
+   ExtraStateRead();
 
    /* Close memory stream */
    memstream_close(state_stream);

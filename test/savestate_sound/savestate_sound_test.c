@@ -16,6 +16,7 @@ static const char *low_pass;
 static int16_t *capture;
 static size_t captured;
 static int failures;
+static int key_held;
 
 static int16_t straight[MAX_SAMPLES];
 static int16_t rolled[MAX_SAMPLES];
@@ -108,11 +109,10 @@ static void input_poll(void) { }
 static int16_t input_state(unsigned port, unsigned device,
       unsigned index, unsigned id)
 {
-   (void)port;
-   (void)device;
    (void)index;
-   (void)id;
-   return 0;
+   /* Keypad # and the 2nd fire button */
+   return key_held && port == 0 && device == RETRO_DEVICE_JOYPAD &&
+         (id == RETRO_DEVICE_ID_JOYPAD_X || id == RETRO_DEVICE_ID_JOYPAD_B);
 }
 
 static int start_core(void)
@@ -137,6 +137,50 @@ static int start_core(void)
    check(0, "content loads");
    retro_deinit();
    return 0;
+}
+
+/* A key pressed in a frame that is rolled back must still count
+ * as newly pressed when that frame is run again */
+static void run_input_test(void)
+{
+   uint8_t *state, *once, *again;
+   size_t size;
+   int i, same = 1;
+
+   if (!start_core())
+      return;
+   size  = retro_serialize_size();
+   state = (uint8_t*)calloc(1, size);
+   once  = (uint8_t*)calloc(1, size);
+   again = (uint8_t*)calloc(1, size);
+   if (!state || !once || !again)
+      exit(1);
+
+   for (i = 0; i < 24; i++)
+   {
+      key_held = 0;
+      retro_run();
+      key_held = (i >> 2) & 1;
+      retro_serialize(state, size);
+      retro_run();
+      retro_serialize(once, size);
+      key_held = !key_held;
+      retro_run();
+      key_held = !key_held;
+      retro_unserialize(state, size);
+      retro_run();
+      retro_serialize(again, size);
+      if (memcmp(once, again, size))
+         same = 0;
+   }
+   key_held = 0;
+   check(same, "a frame run again sees the same key presses");
+
+   free(state);
+   free(once);
+   free(again);
+   retro_unload_game();
+   retro_deinit();
 }
 
 /* The same content must run the same whatever ran before it */
@@ -250,6 +294,7 @@ int main(void)
       engine   = toggle[i & 1];
       low_pass = toggle[i >> 1];
       run_restart_test();
+      run_input_test();
       run_test();
    }
 

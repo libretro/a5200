@@ -196,7 +196,7 @@ enum analog_device_type
    ANALOG_DEVICE_MOUSE,
 };
 
-static unsigned input_shift_ctrl       = 0;
+unsigned a5200_shift_ctrl              = 0;
 static enum input_hack_type input_hack = INPUT_HACK_NONE;
 static int input_pause_is_reset        = 0;
 static int input_analog_deadzone       = (int)(0.15f * (float)LIBRETRO_ANALOG_RANGE);
@@ -1110,10 +1110,10 @@ static void update_input(void)
       /* 2nd trigger button */
       if (joypad_bits & (1 << RETRO_DEVICE_ID_JOYPAD_B))
       {
-         input_shift_ctrl ^= AKEY_SHFT;
+         a5200_shift_ctrl ^= AKEY_SHFT;
          key_shift         = 1;
       }
-      key_code += input_shift_ctrl ? 0x40 : 0x00;
+      key_code += a5200_shift_ctrl ? 0x40 : 0x00;
 
       /* Start/pause */
       if (joypad_bits & (1 << RETRO_DEVICE_ID_JOYPAD_SELECT))
@@ -1643,7 +1643,7 @@ void retro_init(void)
    audio_out_buffer     = (int16_t*)malloc((A5200_AUDIO_BUFFER_SIZE << 1) *
          sizeof(int16_t));
 
-   input_shift_ctrl        = 0;
+   a5200_shift_ctrl        = 0;
    input_hack              = INPUT_HACK_NONE;
    input_analog_quadratic  = false;
    input_show_osk          = false;
@@ -1661,7 +1661,7 @@ void retro_init(void)
 void retro_deinit(void)
 {
    libretro_supports_bitmasks = false;
-   input_shift_ctrl           = 0;
+   a5200_shift_ctrl           = 0;
    input_hack                 = INPUT_HACK_NONE;
    input_analog_quadratic     = false;
    input_show_osk             = false;

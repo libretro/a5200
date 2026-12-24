@@ -40,6 +40,7 @@ extern UBYTE KBCODE;
 extern UBYTE IRQST;
 extern UBYTE IRQEN;
 extern UBYTE SKSTAT;
+extern UBYTE pot_scanline;
 extern UBYTE SKCTL;
 extern int DELAYED_SERIN_IRQ;
 extern int DELAYED_SEROUT_IRQ;
