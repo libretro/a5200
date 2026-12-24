@@ -25,6 +25,7 @@
 #include "config.h"
 #include <stdlib.h>
 #include <math.h>
+#include <stddef.h>
 
 #include "atari.h"
 #include "mzpokeysnd.h"
@@ -32,6 +33,7 @@
 #include "remez.h"
 #include "antic.h"
 #include "gtia.h"
+#include "statesav.h"
 
 #define CONSOLE_VOL 8
 #ifdef NONLINEAR_MIXING
@@ -102,6 +104,14 @@ static double ticks_per_sample;
 static double samp_pos;
 #endif /* SYNCHRONIZED_SOUND */
 
+/* Dither noise. The generator is part of the saved state,
+ * so a restored state repeats the same output */
+static uint32_t dither_seed = 1;
+#define DITHER() (((dither_seed = dither_seed * 1103515245U + 12345U) >> 8) * (0.5 / 0xFFFFFF))
+
+/* Maximal length of filter */
+#define QUEUE_SIZE 1322
+
 /* State variables for single Pokey Chip */
 typedef struct stPokeyState
 {
@@ -114,8 +124,8 @@ typedef struct stPokeyState
 
     /* Change queue */
     qev_t ovola;
-    int qet[1322]; /* maximal length of filter */
-    qev_t qev[1322];
+    int qet[QUEUE_SIZE];
+    qev_t qev[QUEUE_SIZE];
     int qebeg;
     int qeend;
 
@@ -1324,6 +1334,7 @@ int MZPOKEYSND_Init(uint32_t freq17, int playback_freq, UBYTE num_pokeys,
 		ResetPokeyState(pokey_states + 1);
 	}
 	num_cur_pokeys = num_pokeys;
+	dither_seed = 1;
 
 #ifdef SYNCHRONIZED_SOUND
 	init_syncsound();
@@ -1558,6 +1569,29 @@ static void Update_c3divstart(PokeyState* ps)
         ps->c3divstart = (ps->c3diva + 1) * ps->mdivk;
 }
 
+static int clamp_int(int val, int lo, int hi)
+{
+    return (val < lo) ? lo : ((val > hi) ? hi : val);
+}
+
+/* Update_audctl() converts the counts between 1.79 MHz ticks
+ * and multiples of the main divider. A stopped channel's count
+ * can grow each time, so keep the next conversion in an int */
+#define MAX_DIVPOS 0x800000
+
+static void limit_divpos(PokeyState* ps)
+{
+    int scaled = MAX_DIVPOS * ps->mdivk;
+    int lim01  = ps->c0_hf ? MAX_DIVPOS : scaled;
+    int lim23  = ps->c2_hf ? MAX_DIVPOS : scaled;
+
+    ps->c0divpos = clamp_int(ps->c0divpos, 0, lim01);
+    ps->c1divpos = clamp_int(ps->c1divpos, 0, ps->c1_f0 ? lim01 : scaled);
+    ps->c2divpos = clamp_int(ps->c2divpos, 0, lim23);
+    /* Not converted on leaving 16 bit mode */
+    ps->c3divpos = clamp_int(ps->c3divpos, 0, ps->c3_f2 ? lim23 : MAX_DIVPOS * 114);
+}
+
 static void Update_audctl(PokeyState* ps, unsigned char val)
 {
     int nc0_hf,nc2_hf,nc1_f0,nc3_f2,nc0sw4,nc1sw4,new_divk;
@@ -1693,6 +1727,7 @@ static void Update_audctl(PokeyState* ps, unsigned char val)
     ps->c0sw4 = nc0sw4;
     ps->c1sw4 = nc1sw4;
     ps->mdivk = new_divk;
+    limit_divpos(ps);
 }
 
 /* SKCTL for two-tone mode */
@@ -2230,15 +2265,15 @@ static void mzpokeysnd_process_8(void* sndbuffer, int sndn)
 
 #ifdef VOL_ONLY_SOUND
         buffer[0] = (UBYTE)floor((generate_sample(pokey_states) + POKEYSND_sampout)
-         * (255.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 128 + 0.5 + 0.5 * rand() / RAND_MAX - 0.25);
+         * (255.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 128 + 0.5 + DITHER() - 0.25);
 #else
         buffer[0] = (UBYTE)floor(generate_sample(pokey_states)
-         * (255.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 128 + 0.5 + 0.5 * rand() / RAND_MAX - 0.25);
+         * (255.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 128 + 0.5 + DITHER() - 0.25);
 #endif
         for(i=1; i<num_cur_pokeys; i++)
         {
             buffer[i] = (UBYTE)floor(generate_sample(pokey_states + i)
-             * (255.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 128 + 0.5 + 0.5 * rand() / RAND_MAX - 0.25);
+             * (255.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 128 + 0.5 + DITHER() - 0.25);
         }
         buffer += num_cur_pokeys;
         nsam -= num_cur_pokeys;
@@ -2278,15 +2313,15 @@ static void mzpokeysnd_process_16(void* sndbuffer, int sndn)
 #endif
 #ifdef VOL_ONLY_SOUND
             buffer[0] = (SWORD)floor((generate_sample(pokey_states) + POKEYSND_sampout)
-             * (65535.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 0.5 + 0.5 * rand() / RAND_MAX - 0.25);
+             * (65535.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 0.5 + DITHER() - 0.25);
 #else
             buffer[0] = (SWORD)floor(generate_sample(pokey_states)
-             * (65535.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 0.5 + 0.5 * rand() / RAND_MAX - 0.25);
+             * (65535.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 0.5 + DITHER() - 0.25);
 #endif
         for(i=1; i<num_cur_pokeys; i++)
         {
             buffer[i] = (SWORD)floor(generate_sample(pokey_states + i)
-             * (65535.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 0.5 + 0.5 * rand() / RAND_MAX - 0.25);
+             * (65535.0 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95) + 0.5 + DITHER() - 0.25);
         }
         buffer += num_cur_pokeys;
         nsam -= num_cur_pokeys;
@@ -2324,7 +2359,7 @@ static void generate_sync(unsigned int num_ticks)
 				*((SWORD *)buffer) = (SWORD)floor(
 					interp_read_resam_all(pokey_states + i, samp_pos)
 					* (volume.s16 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95)
-					+ 0.5 + 0.5 * rand() / RAND_MAX - 0.25
+					+ 0.5 + DITHER() - 0.25
 				);
 				buffer += 2;
 			}
@@ -2332,7 +2367,7 @@ static void generate_sync(unsigned int num_ticks)
 				*buffer++ = (UBYTE)floor(
 					interp_read_resam_all(pokey_states + i, samp_pos)
 					* (volume.s8 / 2 / MAX_SAMPLE / 4 * M_PI * 0.95)
-					+ 128 + 0.5 + 0.5 * rand() / RAND_MAX - 0.25
+					+ 128 + 0.5 + DITHER() - 0.25
 				);
 		}
 	}
@@ -2439,3 +2474,159 @@ static void Update_vol_only_sound_mz( void )
 #endif /* CONSOLE_SOUND */
 }
 #endif
+
+/*****************************************************************************/
+/* Saved state                                                               */
+/*****************************************************************************/
+
+#define F(field) offsetof(PokeyState, field)
+static const size_t state_fields[] = {
+    F(poly4pos), F(poly5pos), F(poly9pos), F(poly17pos),
+    F(mdivk), F(selpoly9), F(c0_hf), F(c1_f0), F(c2_hf), F(c3_f2),
+    F(skctl), F(forcero), F(speaker),
+#ifndef NONLINEAR_MIXING
+    F(c0stop), F(c1stop), F(c2stop), F(c3stop),
+#endif
+    F(c0divpos), F(c0divstart), F(c0divstart_p), F(c0diva), F(c0t1),
+    F(c0t2), F(c0t3), F(c0sw1), F(c0sw2), F(c0sw3),
+    F(c0sw4), F(c0vo), F(vol0), F(outvol_0),
+    F(c1divpos), F(c1divstart), F(c1diva), F(c1t1), F(c1t2),
+    F(c1t3), F(c1sw1), F(c1sw2), F(c1sw3), F(c1sw4),
+    F(c1vo), F(vol1), F(outvol_1),
+    F(c2divpos), F(c2divstart), F(c2divstart_p), F(c2diva), F(c2t1),
+    F(c2t2), F(c2sw1), F(c2sw2), F(c2sw3), F(c2vo),
+    F(vol2), F(outvol_2),
+    F(c3divpos), F(c3divstart), F(c3diva), F(c3t1), F(c3t2),
+    F(c3sw1), F(c3sw2), F(c3sw3), F(c3vo), F(vol3),
+    F(outvol_3),
+};
+#undef F
+
+#define NUM_STATE_FIELDS (sizeof(state_fields) / sizeof(state_fields[0]))
+
+void MZPOKEYSND_StateSave(void)
+{
+    UWORD seed[2];
+    int chip;
+
+    seed[0] = dither_seed & 0xFFFF;
+    seed[1] = dither_seed >> 16;
+    SaveUWORD(seed, 2);
+
+    for(chip = 0; chip < num_cur_pokeys; chip++)
+    {
+        PokeyState* ps = pokey_states + chip;
+        UBYTE level[2];
+        UWORD count;
+        size_t f;
+        int i, n;
+
+        for(f = 0; f < NUM_STATE_FIELDS; f++)
+            SaveINT((const int*)((const UBYTE*)ps + state_fields[f]), 1);
+
+        level[0] = (UBYTE)ps->ovola;
+        level[1] = (UBYTE)ps->outvol_all;
+        SaveUBYTE(level, 2);
+
+        /* The queue is saved from its oldest event on, with
+         * each event's age rather than its absolute tick */
+        n = ps->qeend - ps->qebeg;
+        if(n < 0)
+            n += filter_size;
+        count = (UWORD)n;
+        SaveUWORD(&count, 1);
+
+        for(i = ps->qebeg; n > 0; n--)
+        {
+            UWORD age = (UWORD)(ps->curtick - ps->qet[i]);
+            UBYTE vol = (UBYTE)ps->qev[i];
+            SaveUWORD(&age, 1);
+            SaveUBYTE(&vol, 1);
+            if(++i >= filter_size)
+                i = 0;
+        }
+    }
+}
+
+void MZPOKEYSND_StateRead(void)
+{
+    UWORD seed[2] = {1, 0};
+    int chip;
+
+    ReadUWORD(seed, 2);
+    dither_seed = ((uint32_t)seed[1] << 16) | seed[0];
+
+    for(chip = 0; chip < num_cur_pokeys; chip++)
+    {
+        PokeyState* ps = pokey_states + chip;
+        UBYTE level[2] = {0, 0};
+        UWORD count    = 0;
+        size_t f;
+        int i;
+
+        for(f = 0; f < NUM_STATE_FIELDS; f++)
+        {
+            int val = 0;
+            ReadINT(&val, 1);
+            *(int*)((UBYTE*)ps + state_fields[f]) = (val < 0) ? 0 : val;
+        }
+
+        /* These index tables, divide, or feed the periods that
+         * the next register write calculates */
+        ps->poly4pos    %= 15;
+        ps->poly5pos    %= 31;
+        ps->poly9pos    %= 511;
+        ps->poly17pos   %= 131071;
+        ps->mdivk        = (ps->mdivk == 114) ? 114 : 28;
+        ps->skctl       &= 0xFF;
+        ps->c0diva      &= 0xFF;
+        ps->c1diva      &= 0xFF;
+        ps->c2diva      &= 0xFF;
+        ps->c3diva      &= 0xFF;
+        ps->vol0        &= 0xF;
+        ps->vol1        &= 0xF;
+        ps->vol2        &= 0xF;
+        ps->vol3        &= 0xF;
+        ps->outvol_0    &= 0xFF;
+        ps->outvol_1    &= 0xFF;
+        ps->outvol_2    &= 0xFF;
+        ps->outvol_3    &= 0xFF;
+        limit_divpos(ps);
+        ps->c0divstart   = clamp_int(ps->c0divstart,   1, MAX_DIVPOS);
+        ps->c0divstart_p = clamp_int(ps->c0divstart_p, 1, MAX_DIVPOS);
+        ps->c1divstart   = clamp_int(ps->c1divstart,   1, MAX_DIVPOS);
+        ps->c2divstart   = clamp_int(ps->c2divstart,   1, MAX_DIVPOS);
+        ps->c2divstart_p = clamp_int(ps->c2divstart_p, 1, MAX_DIVPOS);
+        ps->c3divstart   = clamp_int(ps->c3divstart,   1, MAX_DIVPOS);
+
+        Update_readout_0(ps);
+        Update_readout_1(ps);
+        Update_readout_2(ps);
+        Update_readout_3(ps);
+        Update_event0(ps);
+        Update_event1(ps);
+        Update_event2(ps);
+        Update_event3(ps);
+
+        ReadUBYTE(level, 2);
+        ps->ovola      = level[0];
+        ps->outvol_all = level[1];
+
+        ReadUWORD(&count, 1);
+        if(count >= filter_size)
+            count = 0;
+
+        ps->curtick = filter_size;
+        ps->qebeg   = 0;
+        ps->qeend   = count;
+        for(i = 0; i < count; i++)
+        {
+            UWORD age = 0;
+            UBYTE vol = 0;
+            ReadUWORD(&age, 1);
+            ReadUBYTE(&vol, 1);
+            ps->qet[i] = ps->curtick - clamp_int(age, 0, filter_size - 1);
+            ps->qev[i] = vol;
+        }
+    }
+}

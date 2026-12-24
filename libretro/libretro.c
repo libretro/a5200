@@ -181,7 +181,7 @@ static int16_t *audio_out_buffer     = NULL;
 
 static bool audio_low_pass_enabled  = false;
 static int32_t audio_low_pass_range = (60 * 0x10000) / 100;
-static int32_t audio_low_pass_prev  = 0;
+int32_t a5200_low_pass_prev         = 0;
 
 enum input_hack_type
 {
@@ -1316,7 +1316,7 @@ static void update_audio(void)
    if (audio_low_pass_enabled)
    {
       /* Restore previous sample */
-      int32_t low_pass = audio_low_pass_prev;
+      int32_t low_pass = a5200_low_pass_prev;
       /* Single-pole low-pass filter (6 dB/octave) */
       int32_t factor_a = audio_low_pass_range;
       int32_t factor_b = 0x10000 - factor_a;
@@ -1324,7 +1324,7 @@ static void update_audio(void)
       for(i = 0; i < A5200_AUDIO_BUFFER_SIZE; i++)
       {
          /* Convert 8u mono to 16s stereo */
-         int16_t sample_16 = (int16_t)((*(samples_ptr++) - 128) << 8);
+         int16_t sample_16 = (int16_t)((*(samples_ptr++) - 128) * 256);
 
          /* Apply low-pass filter */
          low_pass = (low_pass * factor_a) + (sample_16 * factor_b);
@@ -1338,14 +1338,14 @@ static void update_audio(void)
       }
 
       /* Save last sample for next frame */
-      audio_low_pass_prev = low_pass;
+      a5200_low_pass_prev = low_pass;
    }
    else
    {
       for(i = 0; i < A5200_AUDIO_BUFFER_SIZE; i++)
       {
          /* Convert 8u mono to 16s stereo */
-         int16_t sample_16 = (int16_t)((*(samples_ptr++) - 128) << 8);
+         int16_t sample_16 = (int16_t)((*(samples_ptr++) - 128) * 256);
 
          /* Update output buffer */
          *(out_ptr++) = sample_16;
@@ -1649,7 +1649,7 @@ void retro_init(void)
    input_show_osk          = false;
    input_osk_toggle_lock   = false;
    input_osk_cursor_latch  = 0;
-   audio_low_pass_prev     = 0;
+   a5200_low_pass_prev     = 0;
    a5200_use_official_bios = true;
 
    initialise_palette();
@@ -1665,7 +1665,7 @@ void retro_deinit(void)
    input_show_osk             = false;
    input_osk_toggle_lock      = false;
    input_osk_cursor_latch     = 0;
-   audio_low_pass_prev        = 0;
+   a5200_low_pass_prev        = 0;
    a5200_use_official_bios    = true;
 
    if (a5200_screen_buffer)

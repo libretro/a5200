@@ -34,6 +34,7 @@
 #include "antic.h"
 #include "gtia.h"
 #include "util.h"
+#include "statesav.h"
 
 #ifdef WORDS_UNALIGNED_OK
 #  define READ_U32(x)     (*(uint32_t *) (x))
@@ -1255,4 +1256,130 @@ static void Update_vol_only_sound_rf(void)
 #ifdef CONSOLE_SOUND
 	POKEYSND_UpdateConsol(0);	/* mmm */
 #endif /* CONSOLE_SOUND */
+}
+
+/* Index of the 24.8 fixed point word of Samp_n_cnt */
+#ifdef MSB_FIRST
+#define SAMP_N_CNT_LO 1
+#else
+#define SAMP_N_CNT_LO 0
+#endif
+
+static void pokeysnd_state_save_rf(void)
+{
+	int vals[4 * MAXPOKEYS * 2 + 8];
+	UWORD samp[2];
+	UWORD count;
+	int i, n = 0;
+
+	for (i = 0; i < 4 * MAXPOKEYS; i++) {
+		vals[n++] = (int) Div_n_cnt[i];
+		vals[n++] = (int) Div_n_max[i];
+	}
+	vals[n++] = (int) P4;
+	vals[n++] = (int) P5;
+	vals[n++] = (int) P9;
+	vals[n++] = (int) P17;
+	vals[n++] = last_val;
+	vals[n++] = POKEYSND_sampbuf_lastval;
+	vals[n++] = POKEYSND_sampout;
+	vals[n++] = (int) (cpu_clock - POKEYSND_sampbuf_last);
+	SaveINT(vals, n);
+	samp[0] = Samp_n_cnt[SAMP_N_CNT_LO] & 0xffff;
+	samp[1] = Samp_n_cnt[SAMP_N_CNT_LO] >> 16;
+	SaveUWORD(samp, 2);
+	SaveINT(POKEYSND_sampbuf_AUDV, 4 * MAXPOKEYS);
+	SaveUBYTE(pokeysnd_AUDV, 4 * MAXPOKEYS);
+	SaveUBYTE(Outvol, 4 * MAXPOKEYS);
+
+	/* Pending volume-only samples, oldest first */
+	n = POKEYSND_sampbuf_ptr - POKEYSND_sampbuf_rptr;
+	if (n < 0)
+		n += POKEYSND_SAMPBUF_MAX;
+	count = (UWORD) n;
+	SaveUWORD(&count, 1);
+	for (i = POKEYSND_sampbuf_rptr; n > 0; n--) {
+		SaveINT(&POKEYSND_sampbuf_val[i], 1);
+		SaveINT(&POKEYSND_sampbuf_cnt[i], 1);
+		if (++i >= POKEYSND_SAMPBUF_MAX)
+			i = 0;
+	}
+}
+
+static void pokeysnd_state_read_rf(void)
+{
+	int vals[4 * MAXPOKEYS * 2 + 8];
+	UWORD samp[2];
+	UWORD count = 0;
+	int i, n = 0;
+
+	for (i = 0; i < (int) (sizeof(vals) / sizeof(vals[0])); i++)
+		vals[i] = 0;
+	ReadINT(vals, (int) (sizeof(vals) / sizeof(vals[0])));
+	samp[0] = 0;
+	samp[1] = 0;
+	ReadUWORD(samp, 2);
+	Samp_n_cnt[0] = 0;
+	Samp_n_cnt[1] = 0;
+	Samp_n_cnt[SAMP_N_CNT_LO] = ((uint32_t) samp[1] << 16) | samp[0];
+
+	/* A zero period would never reach the next sample */
+	for (i = 0; i < 4 * MAXPOKEYS; i++) {
+		Div_n_cnt[i] = (vals[n] < 0) ? 0 : vals[n];
+		n++;
+		Div_n_max[i] = (vals[n] < 1) ? 1 : vals[n];
+		n++;
+	}
+	P4 = (uint32_t) vals[n++] % POLY4_SIZE;
+	P5 = (uint32_t) vals[n++] % POLY5_SIZE;
+	P9 = (uint32_t) vals[n++] % POLY9_SIZE;
+	P17 = (uint32_t) vals[n++] % POLY17_SIZE;
+	last_val = (UWORD) vals[n++];
+	POKEYSND_sampbuf_lastval = vals[n++];
+	POKEYSND_sampout = vals[n++];
+	POKEYSND_sampbuf_last = (int) (cpu_clock - (unsigned int) vals[n++]);
+	ReadINT(POKEYSND_sampbuf_AUDV, 4 * MAXPOKEYS);
+	ReadUBYTE(pokeysnd_AUDV, 4 * MAXPOKEYS);
+	ReadUBYTE(Outvol, 4 * MAXPOKEYS);
+
+	ReadUWORD(&count, 1);
+	if (count >= POKEYSND_SAMPBUF_MAX)
+		count = 0;
+	POKEYSND_sampbuf_rptr = 0;
+	POKEYSND_sampbuf_ptr = count;
+	for (i = 0; i < count; i++) {
+		POKEYSND_sampbuf_val[i] = 0;
+		POKEYSND_sampbuf_cnt[i] = 0;
+		ReadINT(&POKEYSND_sampbuf_val[i], 1);
+		ReadINT(&POKEYSND_sampbuf_cnt[i], 1);
+	}
+}
+
+/* The oscillators, filter and queued samples of the running
+ * sound engine. They are not derived from the registers, so
+ * without them a restored state does not sound the same */
+void POKEYSND_StateSave(void)
+{
+	UBYTE engine = POKEYSND_enable_new_pokey ? 1 : 0;
+
+	SaveUBYTE(&engine, 1);
+	if (engine)
+		MZPOKEYSND_StateSave();
+	else
+		pokeysnd_state_save_rf();
+}
+
+void POKEYSND_StateRead(void)
+{
+	UBYTE engine = 0;
+
+	ReadUBYTE(&engine, 1);
+	/* The engines share no state: keep the running one
+	 * as it is if the state was saved with the other */
+	if (engine != (POKEYSND_enable_new_pokey ? 1 : 0))
+		return;
+	if (engine)
+		MZPOKEYSND_StateRead();
+	else
+		pokeysnd_state_read_rf();
 }

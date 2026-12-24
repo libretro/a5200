@@ -110,6 +110,8 @@ void POKEYSND_UpdateConsol(int set);
 void Pokey_process(void *sndbuffer, int sndn);
 void Pokey_sound_init(uint32_t freq17, UWORD playback_freq, UBYTE num_pokeys, unsigned int flags);
 void POKEYSND_SetMzQuality(int quality);
+void POKEYSND_StateSave(void);
+void POKEYSND_StateRead(void);
 
 /* Volume only emulations declarations */
 #define	POKEYSND_SAMPBUF_MAX	2000

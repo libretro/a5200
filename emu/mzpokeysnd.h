@@ -10,4 +10,7 @@ int MZPOKEYSND_Init(uint32_t freq17,
                         int quality
                        );
 
+void MZPOKEYSND_StateSave(void);
+void MZPOKEYSND_StateRead(void);
+
 #endif /* MZPOKEYSND_H_ */
