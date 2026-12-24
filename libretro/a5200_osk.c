@@ -209,7 +209,8 @@ static void osk_draw_symbol(uint16_t *buffer,
 }
 
 static void osk_draw_rect(uint16_t *buffer,
-      size_t buffer_width, size_t buffer_height, 
+      size_t buffer_width, size_t buffer_height,
+      size_t buffer_stride,
       size_t x, size_t y,
       size_t width, size_t height,
       uint16_t color)
@@ -225,7 +226,7 @@ static void osk_draw_rect(uint16_t *buffer,
 
    for (y_index = y_start; y_index < y_end; y_index++)
    {
-      uint16_t *buffer_ptr = buffer + (y_index * buffer_width);
+      uint16_t *buffer_ptr = buffer + (y_index * buffer_stride);
       for (x_index = x_start; x_index < x_end; x_index++)
          *(buffer_ptr + x_index) = color;
    }
@@ -266,7 +267,7 @@ void a5200_osk_init(void)
    for (i = 0; i < OSK_NUM_KEYS; i++)
    {
       /* > Draw key */
-      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT,
+      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT, OSK_BMP_WIDTH,
             key_x, key_y,
             OSK_KEY_WIDTH, OSK_KEY_HEIGHT,
             OSK_BUTTON_COLOUR);
@@ -280,22 +281,22 @@ void a5200_osk_init(void)
       symbol_x += OSK_KEY_WIDTH + (3 * OSK_BORDER_WIDTH);
 
       /* > Draw key frame */
-      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT,
+      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT, OSK_BMP_WIDTH,
             border_x, border_y,
             OSK_KEY_WIDTH + (2 * OSK_BORDER_WIDTH), OSK_BORDER_WIDTH,
             OSK_FRAME_COLOUR);
 
-      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT,
+      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT, OSK_BMP_WIDTH,
             border_x, border_y + OSK_KEY_HEIGHT + OSK_BORDER_WIDTH,
             OSK_KEY_WIDTH + (2 * OSK_BORDER_WIDTH), OSK_BORDER_WIDTH,
             OSK_FRAME_COLOUR);
 
-      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT,
+      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT, OSK_BMP_WIDTH,
             border_x, border_y + OSK_BORDER_WIDTH,
             OSK_BORDER_WIDTH, OSK_KEY_HEIGHT,
             OSK_FRAME_COLOUR);
 
-      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT,
+      osk_draw_rect(osk_bmp, OSK_BMP_WIDTH, OSK_BMP_HEIGHT, OSK_BMP_WIDTH,
             border_x + OSK_KEY_WIDTH + OSK_BORDER_WIDTH, border_y + OSK_BORDER_WIDTH,
             OSK_BORDER_WIDTH, OSK_KEY_HEIGHT,
             OSK_FRAME_COLOUR);
@@ -313,7 +314,8 @@ void a5200_osk_deinit(void)
    osk_cursor_idx = 0;
 }
 
-void a5200_osk_draw(uint16_t *buffer, size_t width, size_t height)
+void a5200_osk_draw(uint16_t *buffer, size_t width, size_t height,
+      size_t stride)
 {
    uint16_t *src = NULL;
    uint16_t *dst = NULL;
@@ -336,7 +338,7 @@ void a5200_osk_draw(uint16_t *buffer, size_t width, size_t height)
    for (bmp_y = 0; bmp_y < OSK_BMP_HEIGHT; bmp_y++)
    {
       src = osk_bmp + (bmp_y * OSK_BMP_WIDTH);
-      dst = buffer + bmp_offset_x + ((bmp_y + bmp_offset_y) * width);
+      dst = buffer + bmp_offset_x + ((bmp_y + bmp_offset_y) * stride);
       
       memcpy(dst, src, OSK_BMP_WIDTH * sizeof(uint16_t));
    }
@@ -346,22 +348,22 @@ void a5200_osk_draw(uint16_t *buffer, size_t width, size_t height)
          (OSK_KEY_WIDTH + (3 * OSK_BORDER_WIDTH)));
    cursor_y = bmp_offset_y + OSK_BORDER_WIDTH;
 
-   osk_draw_rect(buffer, width, height,
+   osk_draw_rect(buffer, width, height, stride,
          cursor_x, cursor_y,
          OSK_KEY_WIDTH + (2 * OSK_BORDER_WIDTH), OSK_BORDER_WIDTH,
          OSK_CURSOR_COLOUR);
 
-   osk_draw_rect(buffer, width, height,
+   osk_draw_rect(buffer, width, height, stride,
          cursor_x, cursor_y + OSK_KEY_HEIGHT + OSK_BORDER_WIDTH,
          OSK_KEY_WIDTH + (2 * OSK_BORDER_WIDTH), OSK_BORDER_WIDTH,
          OSK_CURSOR_COLOUR);
 
-   osk_draw_rect(buffer, width, height,
+   osk_draw_rect(buffer, width, height, stride,
          cursor_x, cursor_y + OSK_BORDER_WIDTH,
          OSK_BORDER_WIDTH, OSK_KEY_HEIGHT,
          OSK_CURSOR_COLOUR);
 
-   osk_draw_rect(buffer, width, height,
+   osk_draw_rect(buffer, width, height, stride,
          cursor_x + OSK_KEY_WIDTH + OSK_BORDER_WIDTH, cursor_y + OSK_BORDER_WIDTH,
          OSK_BORDER_WIDTH, OSK_KEY_HEIGHT,
          OSK_CURSOR_COLOUR);

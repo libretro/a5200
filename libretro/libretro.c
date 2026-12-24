@@ -248,6 +248,65 @@ enum frame_blend_method
    FRAME_BLEND_GHOST_95
 };
 
+/* Each renderer converts the visible part of the 8 bit
+ * screen to RGB565 and blends it in the same pass. 'dst'
+ * may be memory lent by the frontend, so it is written in
+ * order and never read. 'stride' is in pixels.
+ * The blending renderers expand one scanline at a time,
+ * which keeps the palette lookup out of the blend loop and
+ * lets compilers vectorise it */
+typedef void (*render_frame_t)(uint16_t *dst, size_t stride);
+
+#define A5200_SCREEN_ROW(y) \
+   (a5200_screen_buffer + (((y) + A5200_VIDEO_OFFSET_Y) * \
+         A5200_SCREEN_BUFFER_WIDTH) + A5200_VIDEO_OFFSET_X)
+
+static void render_row(uint16_t *dst, const uint8_t *src)
+{
+   size_t x;
+
+   for (x = 0; x < A5200_VIDEO_WIDTH; x++)
+      *(dst++) = a5200_palette_rgb565[*(src + x)];
+}
+
+static void render_frame_none(uint16_t *dst, size_t stride)
+{
+   size_t y;
+
+   for (y = 0; y < A5200_VIDEO_HEIGHT; y++, dst += stride)
+      render_row(dst, A5200_SCREEN_ROW(y));
+}
+
+static void render_frame_mix(uint16_t *dst, size_t stride)
+{
+   uint16_t curr[A5200_VIDEO_WIDTH];
+   uint16_t *prev = video_buffer_prev;
+   size_t x, y;
+
+   for (y = 0; y < A5200_VIDEO_HEIGHT; y++)
+   {
+      render_row(curr, A5200_SCREEN_ROW(y));
+
+      for (x = 0; x < A5200_VIDEO_WIDTH; x++)
+      {
+         /* Get colours from current + previous frames */
+         uint16_t color_curr = curr[x];
+         uint16_t color_prev = prev[x];
+
+         /* Store colours for next frame */
+         prev[x] = color_curr;
+
+         /* Mix colours */
+         curr[x] = (color_curr + color_prev + ((color_curr ^ color_prev) & 0x821)) >> 1;
+      }
+
+      memcpy(dst, curr, sizeof(curr));
+
+      dst  += stride;
+      prev += A5200_VIDEO_WIDTH;
+   }
+}
+
 /* It would be more flexible to have 'persistence'
  * as a core option, but using a variable parameter
  * reduces performance by ~15%. We therefore offer
@@ -256,19 +315,21 @@ enum frame_blend_method
  * Note: persistence fraction is (persistence/128),
  * using a power of 2 like this further increases
  * performance by ~15% */
-#define BLEND_FRAMES_GHOST(persistence)                                                               \
+#define RENDER_FRAME_GHOST(persistence)                                                               \
 {                                                                                                     \
-   uint16_t *curr = video_buffer;                                                                     \
+   uint16_t curr[A5200_VIDEO_WIDTH];                                                                  \
    uint16_t *prev = video_buffer_prev;                                                                \
    size_t x, y;                                                                                       \
                                                                                                       \
    for (y = 0; y < A5200_VIDEO_HEIGHT; y++)                                                           \
    {                                                                                                  \
+      render_row(curr, A5200_SCREEN_ROW(y));                                                          \
+                                                                                                      \
       for (x = 0; x < A5200_VIDEO_WIDTH; x++)                                                         \
       {                                                                                               \
          /* Get colours from current + previous frames */                                             \
-         uint16_t color_curr = *(curr);                                                               \
-         uint16_t color_prev = *(prev);                                                               \
+         uint16_t color_curr = curr[x];                                                               \
+         uint16_t color_prev = prev[x];                                                               \
                                                                                                       \
          /* Unpack colours */                                                                         \
          uint16_t r_curr     = (color_curr >> 11) & 0x1F;                                             \
@@ -291,61 +352,42 @@ enum frame_blend_method
          uint16_t b_out      = (b_mix > b_curr) ? b_mix : b_curr;                                     \
          uint16_t color_out  = r_out << 11 | g_out << 5 | b_out;                                      \
                                                                                                       \
-         /* Assign colour and store for next frame */                                                 \
-         *(prev++)           = color_out;                                                             \
-         *(curr++)           = color_out;                                                             \
+         /* The output is also the history */                                                         \
+         prev[x]             = color_out;                                                             \
       }                                                                                               \
+                                                                                                      \
+      memcpy(dst, prev, sizeof(curr));                                                                \
+                                                                                                      \
+      dst  += stride;                                                                                 \
+      prev += A5200_VIDEO_WIDTH;                                                                      \
    }                                                                                                  \
 }
 
-static void blend_frames_mix(void)
-{
-   uint16_t *curr = video_buffer;
-   uint16_t *prev = video_buffer_prev;
-   size_t x, y;
-
-   for (y = 0; y < A5200_VIDEO_HEIGHT; y++)
-   {
-      for (x = 0; x < A5200_VIDEO_WIDTH; x++)
-      {
-         /* Get colours from current + previous frames */
-         uint16_t color_curr = *(curr);
-         uint16_t color_prev = *(prev);
-
-         /* Store colours for next frame */
-         *(prev++) = color_curr;
-
-         /* Mix colours */
-         *(curr++) = (color_curr + color_prev + ((color_curr ^ color_prev) & 0x821)) >> 1;
-      }
-   }
-}
-
-static void blend_frames_ghost65(void)
+static void render_frame_ghost65(uint16_t *dst, size_t stride)
 {
    /* 65% = 83 / 128 */
-   BLEND_FRAMES_GHOST(83);
+   RENDER_FRAME_GHOST(83);
 }
 
-static void blend_frames_ghost75(void)
+static void render_frame_ghost75(uint16_t *dst, size_t stride)
 {
    /* 75% = 95 / 128 */
-   BLEND_FRAMES_GHOST(95);
+   RENDER_FRAME_GHOST(95);
 }
 
-static void blend_frames_ghost85(void)
+static void render_frame_ghost85(uint16_t *dst, size_t stride)
 {
    /* 85% ~= 109 / 128 */
-   BLEND_FRAMES_GHOST(109);
+   RENDER_FRAME_GHOST(109);
 }
 
-static void blend_frames_ghost95(void)
+static void render_frame_ghost95(uint16_t *dst, size_t stride)
 {
    /* 95% ~= 122 / 128 */
-   BLEND_FRAMES_GHOST(122);
+   RENDER_FRAME_GHOST(122);
 }
 
-static void (*blend_frames)(void) = NULL;
+static render_frame_t render_frame = render_frame_none;
 
 static void init_frame_blending(enum frame_blend_method blend_method)
 {
@@ -360,7 +402,7 @@ static void init_frame_blending(enum frame_blend_method blend_method)
          allocation failed */
       if (!video_buffer_prev)
       {
-         blend_frames = NULL;
+         render_frame = render_frame_none;
          return;
       }
 
@@ -372,22 +414,22 @@ static void init_frame_blending(enum frame_blend_method blend_method)
    switch (blend_method)
    {
       case FRAME_BLEND_MIX:
-         blend_frames = blend_frames_mix;
+         render_frame = render_frame_mix;
          break;
       case FRAME_BLEND_GHOST_65:
-         blend_frames = blend_frames_ghost65;
+         render_frame = render_frame_ghost65;
          break;
       case FRAME_BLEND_GHOST_75:
-         blend_frames = blend_frames_ghost75;
+         render_frame = render_frame_ghost75;
          break;
       case FRAME_BLEND_GHOST_85:
-         blend_frames = blend_frames_ghost85;
+         render_frame = render_frame_ghost85;
          break;
       case FRAME_BLEND_GHOST_95:
-         blend_frames = blend_frames_ghost95;
+         render_frame = render_frame_ghost95;
          break;
       default:
-         blend_frames = NULL;
+         render_frame = render_frame_none;
          break;
    }
 }
@@ -1230,28 +1272,37 @@ static void update_input_osk(void)
 
 static void update_video(void)
 {
-   uint16_t *video_buffer_ptr = video_buffer;
-   size_t x, y;
+   struct retro_framebuffer fb;
+   uint16_t *dst = video_buffer;
+   size_t pitch  = A5200_VIDEO_WIDTH * sizeof(uint16_t);
 
-   for (y = 0; y < A5200_VIDEO_HEIGHT; y++)
+   fb.data         = NULL;
+   fb.width        = A5200_VIDEO_WIDTH;
+   fb.height       = A5200_VIDEO_HEIGHT;
+   fb.pitch        = 0;
+   fb.format       = RETRO_PIXEL_FORMAT_UNKNOWN;
+   fb.access_flags = RETRO_MEMORY_ACCESS_WRITE;
+   fb.memory_flags = 0;
+
+   /* Draw straight into the frontend's buffer if it
+    * lends one this frame */
+   if (environ_cb(RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER, &fb) &&
+       fb.data &&
+       (fb.format == RETRO_PIXEL_FORMAT_RGB565) &&
+       (fb.pitch >= pitch) &&
+       !(fb.pitch & 1))
    {
-      uint8_t *screen_buffer_ptr = a5200_screen_buffer +
-            ((y + A5200_VIDEO_OFFSET_Y) * A5200_SCREEN_BUFFER_WIDTH) +
-            A5200_VIDEO_OFFSET_X;
-
-      for (x = 0; x < A5200_VIDEO_WIDTH; x++)
-         *(video_buffer_ptr++) = a5200_palette_rgb565[*(screen_buffer_ptr + x)];
+      dst   = (uint16_t*)fb.data;
+      pitch = fb.pitch;
    }
 
-   if (blend_frames)
-      blend_frames();
+   render_frame(dst, pitch >> 1);
 
    if (input_show_osk)
-      a5200_osk_draw(video_buffer, A5200_VIDEO_WIDTH,
-            A5200_VIDEO_HEIGHT);
+      a5200_osk_draw(dst, A5200_VIDEO_WIDTH,
+            A5200_VIDEO_HEIGHT, pitch >> 1);
 
-   video_cb(video_buffer, A5200_VIDEO_WIDTH, A5200_VIDEO_HEIGHT,
-         A5200_VIDEO_WIDTH << 1);
+   video_cb(dst, A5200_VIDEO_WIDTH, A5200_VIDEO_HEIGHT, pitch);
 }
 
 static void update_audio(void)
