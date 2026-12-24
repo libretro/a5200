@@ -1379,8 +1379,6 @@ void retro_set_environment(retro_environment_t cb)
       { NULL, false, false }
    };
 
-   environ_cb = cb;
-
    static const struct retro_controller_description port_1[] = {
       { "Atari 5200 Joystick (OSD Keypad)", RETRO_DEVICE_JOYPAD },
       { "Atari 5200 Joystick (Direct Keypad Buttons)", RETRO_DEVICE_A5200_CONTROL_KEYMAP }
@@ -1395,6 +1393,8 @@ void retro_set_environment(retro_environment_t cb)
       { port_2, 1 },
       { 0 },
    };
+
+   environ_cb = cb;
 
    /* Initialise core options */
    libretro_set_core_options(environ_cb, &option_cats_supported);
