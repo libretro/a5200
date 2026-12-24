@@ -1,7 +1,9 @@
 /* Plays a small program that keeps all four POKEY channels
  * changing, once straight through and once with a hidden frame
  * run and rolled back after every frame, as runahead does. Both
- * must produce the same samples, with either sound engine. */
+ * must produce the same samples, with either sound engine.
+ * Frames the frontend hides must not change the blending of
+ * those it shows either, whether rolled back or just dropped. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +15,10 @@
 
 static const char *engine;
 static const char *low_pass;
+static const char *blend = "disabled";
+static int hidden;
+static uint32_t picture;
+static unsigned pictures;
 static int16_t *capture;
 static size_t captured;
 static int failures;
@@ -35,6 +41,7 @@ static const uint8_t program[] = {
    0xA5, 0x31, 0x8D, 0x02, 0xE8, /* lda $31   sta AUDF2 */
    0x29, 0x0F, 0x09, 0x10,       /* and #$0F  ora #$10  */
    0x8D, 0x07, 0xE8,             /* sta AUDC4 (volume only) */
+   0xA5, 0x31, 0x8D, 0x1A, 0xC0, /* lda $31   sta COLBK */
    0x4C, 0x14, 0x80              /* jmp loop            */
 };
 
@@ -63,12 +70,21 @@ static bool environment(unsigned cmd, void *data)
          return true;
       case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
          return true;
+      case RETRO_ENVIRONMENT_GET_CAN_DUPE:
+         *(bool*)data = true;
+         return true;
+      case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+         *(enum retro_av_enable_flags*)data = (enum retro_av_enable_flags)
+               (RETRO_AV_ENABLE_AUDIO | (hidden ? 0 : RETRO_AV_ENABLE_VIDEO));
+         return true;
       case RETRO_ENVIRONMENT_GET_VARIABLE:
          var = (struct retro_variable*)data;
          if (!strcmp(var->key, "a5200_enable_new_pokey"))
             var->value = engine;
          else if (!strcmp(var->key, "a5200_low_pass_filter"))
             var->value = low_pass;
+         else if (!strcmp(var->key, "a5200_mix_frames"))
+            var->value = blend;
          else if (!strcmp(var->key, "a5200_bios"))
             var->value = "internal";
          else
@@ -82,10 +98,16 @@ static bool environment(unsigned cmd, void *data)
 
 static void video(const void *data, unsigned width, unsigned height, size_t pitch)
 {
-   (void)data;
-   (void)width;
-   (void)height;
-   (void)pitch;
+   const uint8_t *row = (const uint8_t*)data;
+   unsigned x, y;
+
+   pictures++;
+   if (hidden || !data)
+      return;
+   picture = 2166136261U;
+   for (y = 0; y < height; y++, row += pitch)
+      for (x = 0; x < width * 2; x++)
+         picture = (picture ^ row[x]) * 16777619U;
 }
 
 static void sample(int16_t left, int16_t right)
@@ -181,6 +203,74 @@ static void run_input_test(void)
    free(again);
    retro_unload_game();
    retro_deinit();
+}
+
+/* Shows FRAMES pictures. 'ahead' frames are run before each and
+ * rolled back, or 'dropped' ones run hidden and kept */
+static void show_frames(uint32_t *shown, int ahead, int dropped)
+{
+   size_t size = retro_serialize_size();
+   uint8_t *state = (uint8_t*)calloc(1, size);
+   int i, j;
+
+   if (!state)
+      exit(1);
+   for (i = 0; i < FRAMES; i++)
+   {
+      hidden = ahead + dropped > 0;
+      for (j = 0; j < dropped; j++)
+         retro_run();
+      for (j = 0; j < ahead; j++)
+      {
+         retro_run();
+         if (j == 0)
+            retro_serialize(state, size);
+      }
+      hidden = 0;
+      retro_run();
+      shown[i] = picture;
+      if (ahead)
+         retro_unserialize(state, size);
+   }
+   free(state);
+}
+
+static void run_blend_test(void)
+{
+   static uint32_t every[FRAMES], shown[FRAMES];
+   int n, i, same;
+
+   if (!start_core())
+      return;
+   show_frames(every, 0, 0);
+   retro_unload_game();
+   retro_deinit();
+   check(every[FRAMES - 1] != every[FRAMES - 2], "the picture changes");
+
+   for (n = 1; n <= 3; n++)
+   {
+      if (!start_core())
+         return;
+      pictures = 0;
+      show_frames(shown, n, 0);
+      retro_unload_game();
+      retro_deinit();
+      for (same = 1, i = 0; i + n < FRAMES; i++)
+         if (shown[i] != every[i + n])
+            same = 0;
+      check(same, "rolled back frames leave the picture as it was");
+      check(pictures == (unsigned)(FRAMES * (n + 1)), "one picture per run");
+
+      if (!start_core())
+         return;
+      show_frames(shown, 0, n);
+      retro_unload_game();
+      retro_deinit();
+      for (same = 1, i = 0; i * (n + 1) + n < FRAMES; i++)
+         if (shown[i] != every[i * (n + 1) + n])
+            same = 0;
+      check(same, "dropped frames still count for blending");
+   }
 }
 
 /* The same content must run the same whatever ran before it */
@@ -296,6 +386,15 @@ int main(void)
       run_restart_test();
       run_input_test();
       run_test();
+   }
+
+   for (i = 0; i < 3; i++)
+   {
+      static const char *const modes[3] = { "disabled", "mix", "ghost_85" };
+
+      blend = modes[i];
+      printf("blend=%s\n", blend);
+      run_blend_test();
    }
 
    printf("savestate_sound_test: %s\n", failures ? "FAILED" : "passed");

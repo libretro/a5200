@@ -46,8 +46,9 @@
 
 /* A second section follows the version 4 data. It is optional
  * when reading, and older versions of the core ignore it. It
- * holds the sound engine and, at its end, the input latches.
- * The space between is zero so equal states are equal bytes */
+ * holds the sound engine and, at its end, the input latches
+ * and frame count. The space between is zero so equal states
+ * are equal bytes */
 #define EXTRA_STATE_TAG   "SND2"
 #define SOUND_STATE_TAG   "SND1" /* no latches */
 #define EXTRA_STATE_SIZE  16640
@@ -55,6 +56,7 @@
 
 extern int32_t a5200_low_pass_prev;
 extern unsigned a5200_shift_ctrl;
+extern uint32_t a5200_frame_count;
 extern UBYTE TRIG_latch[4];
 
 void AnticStateSave(void);
@@ -311,6 +313,7 @@ void ReadFNAME(char *filename, size_t size)
 static void LatchStateSave(void)
 {
    UBYTE latch[24];
+   UWORD count[2];
 
    memset(latch, 0, sizeof(latch));
    latch[0]  = pot_scanline;
@@ -325,11 +328,16 @@ static void LatchStateSave(void)
    latch[17] = (UBYTE)a5200_shift_ctrl;
    SaveUBYTE(latch, sizeof(latch));
    SaveINT(&last_key_code, 1);
+
+   count[0] = a5200_frame_count & 0xFFFF;
+   count[1] = a5200_frame_count >> 16;
+   SaveUWORD(count, 2);
 }
 
 static void LatchStateRead(void)
 {
    UBYTE latch[24];
+   UWORD count[2];
 
    if (memstream_read(state_stream, latch, sizeof(latch)) != sizeof(latch))
    {
@@ -347,6 +355,11 @@ static void LatchStateRead(void)
    bit5_5200        = latch[16];
    a5200_shift_ctrl = latch[17];
    ReadINT(&last_key_code, 1);
+
+   count[0] = 0;
+   count[1] = 0;
+   ReadUWORD(count, 2);
+   a5200_frame_count = ((uint32_t)count[1] << 16) | count[0];
 }
 
 static void ExtraStateSave(uint8_t *data, size_t size)

@@ -219,6 +219,12 @@ static size_t rom_size         = 0;
 static bool a5200_use_official_bios = true;
 
 static bool libretro_supports_bitmasks = false;
+static bool libretro_can_dupe          = false;
+
+/* Frames run so far. Part of the saved state */
+uint32_t a5200_frame_count             = 0;
+/* Newest frame in the blend history */
+static uint32_t blend_frame_last       = 0;
 
 extern UBYTE PCPOT_input[8];
 extern void ANTIC_UpdateArtifacting(void);
@@ -1270,11 +1276,41 @@ static void update_input_osk(void)
       input_osk_toggle_lock = false;
 }
 
+/* Whether the frontend shows this frame. Runahead and netplay
+ * hide the frames they roll back, fast-forward those it drops */
+static bool video_enabled(void)
+{
+   enum retro_av_enable_flags flags = RETRO_AV_ENABLE_VIDEO;
+
+   return !libretro_can_dupe ||
+         !environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &flags) ||
+         (flags & RETRO_AV_ENABLE_VIDEO);
+}
+
 static void update_video(void)
 {
    struct retro_framebuffer fb;
    uint16_t *dst = video_buffer;
    size_t pitch  = A5200_VIDEO_WIDTH * sizeof(uint16_t);
+
+   a5200_frame_count++;
+
+   if (!video_enabled())
+   {
+      /* Blending needs every frame once. One that is run
+       * again after a rollback is in the history already */
+      if (render_frame != render_frame_none &&
+          (int32_t)(a5200_frame_count - blend_frame_last) > 0)
+      {
+         render_frame(video_buffer, A5200_VIDEO_WIDTH);
+         blend_frame_last = a5200_frame_count;
+      }
+
+      video_cb(NULL, A5200_VIDEO_WIDTH, A5200_VIDEO_HEIGHT, pitch);
+      return;
+   }
+
+   blend_frame_last = a5200_frame_count;
 
    fb.data         = NULL;
    fb.width        = A5200_VIDEO_WIDTH;
@@ -1621,6 +1657,10 @@ void retro_init(void)
    if (environ_cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL))
       libretro_supports_bitmasks = true;
 
+   libretro_can_dupe = false;
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &libretro_can_dupe))
+      libretro_can_dupe = false;
+
    a5200_screen_buffer = (uint8_t*)malloc(A5200_SCREEN_BUFFER_WIDTH *
          A5200_SCREEN_BUFFER_HEIGHT * sizeof(uint8_t));
 #ifdef _3DS
@@ -1650,6 +1690,8 @@ void retro_init(void)
    input_osk_toggle_lock   = false;
    input_osk_cursor_latch  = 0;
    a5200_low_pass_prev     = 0;
+   a5200_frame_count       = 0;
+   blend_frame_last        = 0;
    mouse_abs_x             = 0;
    mouse_abs_y             = 0;
    a5200_use_official_bios = true;
